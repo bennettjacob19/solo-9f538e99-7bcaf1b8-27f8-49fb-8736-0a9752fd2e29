@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from . import db, dump, reports
 from .config import settings
+from .prefetch import prefetch_cache
 
 
 # ---------------------------------------------------------------- 模型
@@ -185,19 +186,24 @@ def list_reports() -> dict[str, Any]:
 def get_page(report_id: uuid.UUID, limit: int | None = None) -> dict[str, Any]:
     """按流水号续页翻页（NO SCROLL 只进游标）。
 
-    若上一次转存副本写失败，本接口会先原样重放失败缓冲页（replayed=true），
-    缓冲不清除、last_seq 不推进，等待重新转存，保证未读日志一行不丢。
+    * 单 API 实例的预读缓存够一页时直接返回，不访问 PostgreSQL；
+    * 需要查库时顺带预读下一页（最多多取 64 行），按 UTF-8 正文总量限容；
+    * 若上一次转存副本写失败，本接口会先原样重放失败缓冲页（replayed=true），
+      缓冲不清除、last_seq 不推进，等待重新转存，保证未读日志一行不丢。
     """
     try:
         session = reports.registry.get(report_id)
     except reports.ReportClosedError as exc:
         raise HTTPException(404, str(exc))
-    page, replayed = reports.fetch_page(session, limit or settings.page_size)
+    page, replayed, from_prefetch = reports.fetch_page(
+        session, limit or settings.page_size
+    )
     return {
         "report_id": str(report_id),
         "next_cursor_last_seq": session.last_seq,
         "page_rows": len(page),
         "end_of_snapshot": len(page) == 0,
+        "served_from_prefetch": from_prefetch,
         "replayed_from_failure_buffer": replayed,
         "items": page,
     }
@@ -280,6 +286,12 @@ def volume_usage() -> dict[str, Any]:
         "partial_bytes": partial,
         "total_bytes": finished + partial,
     }
+
+
+@app.get("/prefetch", tags=["reports"])
+def prefetch_usage() -> dict[str, Any]:
+    """本 API 实例的预读缓存：上限、已用字节、条目与命中统计。"""
+    return prefetch_cache.stats()
 
 
 @app.get("/maintenance/long-transactions", tags=["maintenance"])

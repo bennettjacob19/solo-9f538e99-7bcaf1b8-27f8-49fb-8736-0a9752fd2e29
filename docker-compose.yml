@@ -27,6 +27,8 @@ services:
       APP_SEED_ROWS: "12"
       APP_PAGE_SIZE: "5"
       APP_DUMP_BATCH: "200"
+      # 单 API 实例预读缓存总上限（UTF-8 正文字节）
+      APP_PREFETCH_CACHE_BYTES: "65536"
     ports:
       - "8000:8000"
     volumes:

@@ -36,6 +36,23 @@ docker compose up --build
 **任一处放得下即转存**（优先数据库），两处都放不下返回 `507 Insufficient Storage`。
 已通过翻页/上次转存交付过的页不在快照剩余集合里，**不会重复复制**。
 
+## 单实例预读缓存
+
+值班员连续翻页时，API 实例会缓存**下一页**的未读正文，缓存够一页就直接返回，
+不再访问 PostgreSQL（连续页登记也不落库，等下次真正查库时一并写回）。
+
+- **触发**：确实需要查库取页时，顺带多取最多一页（`prefetch_limit`，**最多 64 条**，
+  与请求的 `limit` 同量级）放进缓存；
+- **上限**：按缓存的 UTF-8 正文总量（`body_bytes`）计，单实例总字节上限
+  `APP_PREFETCH_CACHE_BYTES`（默认 65536，`0` 关闭）。全局共享一份 LRU；
+- **公平性**：额度只够放一份预读时，后取页的报表会挤掉旧条目、自己的预读照样能放下；
+- **被挤掉怎么办**：报表不会丢页——它仍凭原 `REPEATABLE READ` 快照，从
+  **最后实际交付的流水号之后**重新声明只进游标续页，已交付日志绝不重扫；
+- **口径一致**：未读统计、数据库转存、本地卷转存都从最后实际交付的 `last_seq`
+  之后算起；转存写副本时直接使用仍在缓存里的未读正文（`rows_from_prefetch`）；
+- `GET /prefetch` 可查看上限、已用字节、条目明细与命中/挤出统计；
+  翻页响应里的 `served_from_prefetch` 标明本页是否零数据库访问。
+
 ## 标准操作流程（在 /docs 里点一遍即可）
 
 1. `POST /reports` —— 打开报表，返回 `report_id`、长事务后端 `reader_pid`；
@@ -59,9 +76,13 @@ docker compose up --build
   半份副本物理清除；承载长读事务的是另一条连接，完全不受影响。
 - **本地卷路径**：先写 `.partial`，成功后原子 `rename` 成 `.jsonl`；失败立即删除
   `.partial`，已成品文件不受影响。
-- 失败时游标已 `FETCH` 出的那一页缓存到会话 `pending_page`：`last_seq` 退回该页之前，
-  `GET .../pages` 会带 `"replayed_from_failure_buffer": true` 原样重放且不清除缓冲，
-  只有重新转存成功才清，保证 at-least-once、一行不丢。
+- 转存写失败后，`last_seq` 回到**发起前的位置**，本次自该位置起已交付过的行
+  进入重放缓冲 `pending_page`：`GET .../pages` 会带
+  `"replayed_from_failure_buffer": true` 原样重放且**不推进游标、不清除缓冲**；
+  重试转存也从发起前的位置开始（不依赖已回滚/已删除的半份副本），
+  只有重新转存成功才清，保证 at-least-once、一行不丢不重。
+- 任何一页的 `FETCH` 前都会核对游标位置；预读被挤掉后按原快照
+  `seq > last_seq` 重新声明游标，避免游标越界导致的丢行。
 - `fail_after_rows`（仅演练用）：写入指定行数后主动模拟副本写失败。
 
 ## 本地开发（无 Docker 时）
@@ -71,15 +92,17 @@ python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 export APP_DSN="postgresql://postgres@localhost:5432/appdb"
 export APP_LOCAL_VOLUME=./volume
+export APP_PREFETCH_CACHE_BYTES=65536   # 单实例预读缓存上限（UTF-8 正文字节）
 uvicorn app.main:app --reload
-python -I tests/smoke_test.py     # 35 项端到端断言
+python -I tests/smoke_test.py     # 端到端断言（需 API 已启动）
+python -I tests/logic_test.py     # 预读/续页/失败重放的纯逻辑自测（无需 PostgreSQL）
 ```
 
 ## 目录
 
 ```
-app/            FastAPI 应用（main 路由 / db 连接池 / reports 长事务 / dump 转存）
+app/            FastAPI 应用（main 路由 / db 连接池 / reports 长事务 / dump 转存 / prefetch 预读）
 sql/schema.sql  五张表的 DDL
-tests/          仅依赖标准库的端到端冒烟测试
+tests/          smoke_test 端到端冒烟 + logic_test 纯逻辑自测
 docker-compose.yml / Dockerfile
 ```

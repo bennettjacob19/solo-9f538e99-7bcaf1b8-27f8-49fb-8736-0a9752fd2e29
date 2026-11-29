@@ -26,6 +26,9 @@ class Settings:
     # 单页/单批拉取的最大行数
     page_size: int = _int("APP_PAGE_SIZE", 5)
     dump_batch_size: int = _int("APP_DUMP_BATCH", 200)
+    # 单 API 实例的预读缓存总上限（UTF-8 正文字节，按 body_bytes 计）。
+    # 只缓存紧接下一页的未读正文；0 表示关闭预读（所有查询仍走快照）。
+    prefetch_cache_bytes: int = _int("APP_PREFETCH_CACHE_BYTES", 64 * 1024)
 
 
 settings = Settings()

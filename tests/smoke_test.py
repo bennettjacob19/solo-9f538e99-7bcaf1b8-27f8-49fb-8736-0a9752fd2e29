@@ -11,7 +11,8 @@
 7. 507 双介质空间不足；
 8. fail_after_rows 注入失败：半份副本清理、原事务/游标仍可用、重试成功不丢行；
 9. 转存期间写日志、新开报表照常；
-10. 维护视图长事务核查。
+10. 预读缓存：连续翻页零数据库访问、按字节限容、转存复用缓存正文；
+11. 维护视图长事务核查。
 """
 from __future__ import annotations
 
@@ -186,9 +187,34 @@ def main() -> None:
           any(i["body"] == "转存进行中写入 D" for i in pg["items"]))
     call("POST", f"/reports/{another['report_id']}/close")
 
-    print("== 10. 维护视图与开放报表列表 ==")
+    print("== 10. 预读缓存：缓存够一页时直接返回，不访问 PostgreSQL ==")
+    rep8 = open_report()
+    rid8 = rep8["report_id"]
+    first = call("GET", f"/reports/{rid8}/pages?limit=3")
+    check("首屏查库取页（非预读命中）", first["served_from_prefetch"] is False)
+    second = call("GET", f"/reports/{rid8}/pages?limit=3")
+    check("连续翻页命中预读、零数据库访问",
+          second["served_from_prefetch"] is True)
+    check("命中页与快照顺序衔接",
+          second["items"][0]["seq"] == first["items"][-1]["seq"] + 1)
+    pv = call("GET", "/prefetch")
+    check("预读缓存按正文字节计且不超上限",
+          0 < pv["used_bytes"] <= pv["capacity_bytes"], f"stats={pv}")
+    # 未读统计从最后实际交付的 seq 之后算起
+    rem8 = call("GET", f"/reports/{rid8}/remaining")
+    check("未读统计从最后交付 seq 之后算起",
+          rem8["last_seq"] == second["next_cursor_last_seq"])
+    # 转存直接使用仍在缓存里的未读正文
+    d = call("POST", f"/reports/{rid8}/dump",
+             {"db_staging_cap": 10_000_000, "local_volume_cap": 0})
+    check("转存使用缓存中的未读正文", d["rows_from_prefetch"] > 0,
+          f"from_prefetch={d['rows_from_prefetch']}")
+    check("预读命中后转存行数仍等于未读统计",
+          d["rows_copied"] == rem8["rows_left"], f"{d['rows_copied']} vs {rem8['rows_left']}")
+
+    print("== 11. 维护视图与开放报表列表 ==")
     opens = call("GET", "/reports")
-    dumped = (rid3, rid4, rid6, rid7)
+    dumped = (rid3, rid4, rid6, rid7, rid8)
     check("已转存的报表不在开放列表",
           all(r["report_id"] not in dumped for r in opens["open"]))
     check("未关闭的报表1仍在开放列表",

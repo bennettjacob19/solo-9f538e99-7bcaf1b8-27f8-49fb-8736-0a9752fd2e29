@@ -128,11 +128,14 @@ def _run_database(
     session: reports.ReportSession,
     dump_id: uuid.UUID,
     fail_after_rows: int | None,
+    plan: DumpPlan,
 ) -> dict[str, Any]:
     """暂存 → 成品，全程在一个独立事务里；失败整体回滚即“清掉半份副本”。"""
     conn = db.connect()  # 独立连接，与长读事务隔离，不阻塞新写入/新报表
     rows_copied = 0
     new_bytes = 0
+    drained: dict[str, int] = {}
+    origin_seq = session.last_seq
     try:
         conn.execute("BEGIN ISOLATION LEVEL READ COMMITTED")
 
@@ -157,9 +160,14 @@ def _run_database(
             rows_copied += len(page)
             new_bytes += sum(int(r["body_bytes"]) for r in page)
 
-        reports.drain(
+        drained = reports.drain(
             session, settings.dump_batch_size, consume, fail_after_rows
         )
+        if rows_copied != plan.rows_left or new_bytes != plan.bytes_left:
+            raise RuntimeError(
+                f"实读 {rows_copied} 行/{new_bytes} 字节，与规划 "
+                f"{plan.rows_left} 行/{plan.bytes_left} 字节不一致"
+            )
 
         # 游标已读完：暂存转正（INSERT 唯一键保证重跑幂等，已交付页不会重复）
         conn.execute(
@@ -182,9 +190,17 @@ def _run_database(
         # 关键：回滚清掉所有半份暂存；长读事务连接不在此事务内，完全不受影响
         conn.rollback()
         conn.close()
+        # drain 已把报表退回发起前的位置；这里只兜底 drain 成功后的收尾失败
+        if session.last_seq != origin_seq:
+            reports.reset_to(session, origin_seq, [])
         raise DumpFailure(f"数据库副本写入失败，半份副本已回滚清理: {exc}") from exc
     conn.close()
-    return {"rows_copied": rows_copied, "new_bytes": new_bytes, "local_path": None}
+    return {
+        "rows_copied": rows_copied,
+        "new_bytes": new_bytes,
+        "local_path": None,
+        "rows_from_prefetch": drained.get("rows_from_prefetch", 0),
+    }
 
 
 # ================================================================ 本地卷路径
@@ -201,10 +217,13 @@ def _run_local(
     session: reports.ReportSession,
     dump_id: uuid.UUID,
     fail_after_rows: int | None,
+    plan: DumpPlan,
 ) -> dict[str, Any]:
     partial, finished = _local_paths(session.report_id)
     rows_copied = 0
     new_bytes = 0
+    drained: dict[str, int] = {}
+    origin_seq = session.last_seq
     fh = None
     try:
         # 暂存文件：每次（重）建，失败即删除，绝不留半份
@@ -232,9 +251,14 @@ def _run_local(
             fh.flush()
             rows_copied += len(page)
 
-        reports.drain(
+        drained = reports.drain(
             session, settings.dump_batch_size, consume, fail_after_rows
         )
+        if rows_copied != plan.rows_left or new_bytes != plan.bytes_left:
+            raise RuntimeError(
+                f"实读 {rows_copied} 行/{new_bytes} 字节，与规划 "
+                f"{plan.rows_left} 行/{plan.bytes_left} 字节不一致"
+            )
         fh.flush()
         fh.close()
         fh = None
@@ -252,6 +276,9 @@ def _run_local(
             fh.close()
         if partial.exists():
             partial.unlink()  # 清掉半份副本；成品 jsonl 不受影响
+        # drain 已把报表退回发起前的位置；这里只兜底 drain 成功后的收尾失败
+        if session.last_seq != origin_seq:
+            reports.reset_to(session, origin_seq, [])
         raise DumpFailure(
             f"本地卷副本写入失败，半份副本 {partial.name} 已删除: {exc}"
         ) from exc
@@ -259,6 +286,7 @@ def _run_local(
         "rows_copied": rows_copied,
         "new_bytes": new_bytes,
         "local_path": str(finished),
+        "rows_from_prefetch": drained.get("rows_from_prefetch", 0),
     }
 
 
@@ -284,9 +312,9 @@ def execute_dump(
         dump_id = _create_job(report_id, plan, db_cap, local_cap)
         try:
             if plan.target == "database":
-                result = _run_database(session, dump_id, fail_after_rows)
+                result = _run_database(session, dump_id, fail_after_rows, plan)
             else:
-                result = _run_local(session, dump_id, fail_after_rows)
+                result = _run_local(session, dump_id, fail_after_rows, plan)
         except DumpFailure as exc:
             _mark_job(dump_id, "failed", str(exc), result=None)
             raise
@@ -347,6 +375,7 @@ def execute_dump(
             "status": "committed",
             "rows_copied": result["rows_copied"],
             "new_body_bytes": result["new_bytes"],
+            "rows_from_prefetch": result.get("rows_from_prefetch", 0),
             "local_path": result["local_path"],
             "reader_pid": session.reader_pid,
             "original_transaction_ended": True,
