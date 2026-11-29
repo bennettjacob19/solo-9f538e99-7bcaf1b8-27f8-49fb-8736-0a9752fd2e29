@@ -1,0 +1,13 @@
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 3, "source": "node-a-07", "level": "INFO", "body": "kubelet 收到滚动更新指令，maxUnavailable=1", "body_bytes": 51, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 4, "source": "node-a-07", "level": "WARN", "body": "就绪探针 /health 响应 1.8s 接近 2s 阈值", "body_bytes": 49, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 5, "source": "node-b-03", "level": "INFO", "body": "旧副本连接排空开始，terminationGracePeriod=30s", "body_bytes": 56, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 6, "source": "node-b-03", "level": "ERROR", "body": "任务 job-7731 中断：连接被对端 reset，已入重试队列", "body_bytes": 67, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 7, "source": "scheduler", "level": "INFO", "body": "调度新副本到 node-b-03，资源请求 cpu=500m mem=512Mi", "body_bytes": 62, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 8, "source": "node-b-03", "level": "INFO", "body": "容器 deploy-service 启动，版本 2.4.0，pid 1842", "body_bytes": 54, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 9, "source": "node-b-03", "level": "INFO", "body": "迁移脚本 0042_add_region_idx 执行成功，耗时 312ms", "body_bytes": 60, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 10, "source": "gateway", "level": "WARN", "body": "灰度流量切到 25%，错误率 0.02% 低于熔断阈值", "body_bytes": 59, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 11, "source": "gateway", "level": "INFO", "body": "灰度流量切到 100%，旧副本缩容至 0", "body_bytes": 46, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 12, "source": "ops", "level": "INFO", "body": "部署 #4821 完成，全链路校验通过，值班员已签收", "body_bytes": 64, "created_at": "2026-11-28T13:13:10.871326+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 14, "source": "test-host", "level": "INFO", "body": "批量 B1", "body_bytes": 9, "created_at": "2026-11-28T13:13:14.594853+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 15, "source": "test-host", "level": "INFO", "body": "批量 B2", "body_bytes": 9, "created_at": "2026-11-28T13:13:14.594853+00:00"}
+{"report_id": "ed3f2f82-66ee-4998-81f4-1d975db23735", "seq": 16, "source": "test-host", "level": "INFO", "body": "报表打开后的新日志 C", "body_bytes": 29, "created_at": "2026-11-28T13:13:14.630143+00:00"}

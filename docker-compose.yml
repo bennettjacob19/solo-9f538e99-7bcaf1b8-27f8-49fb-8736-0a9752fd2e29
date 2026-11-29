@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: appdb
+    ports:
+      - "55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_DSN: postgresql://postgres:postgres@postgres:5432/appdb
+      APP_LOCAL_VOLUME: /data/volume
+      APP_SCHEMA: /app/sql/schema.sql
+      APP_SEED_ROWS: "12"
+      APP_PAGE_SIZE: "5"
+      APP_DUMP_BATCH: "200"
+    ports:
+      - "8000:8000"
+    volumes:
+      - local_volume:/data/volume
+
+volumes:
+  pgdata:
+  local_volume:
